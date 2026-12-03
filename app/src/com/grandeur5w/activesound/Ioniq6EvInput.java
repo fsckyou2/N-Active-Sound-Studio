@@ -72,7 +72,7 @@ final class Ioniq6EvInput extends VehicleInputSource {
     private volatile long carPolls, pedalSuccess, gearSuccess, brakeSuccess, modelSteps;
     private volatile long lastPollNs, maxPollNs;
     private volatile double lastRpm = Double.NaN, lastSpeedKph = Double.NaN;
-    private volatile int lastSelectorRaw = -1;
+    private volatile int lastSelectorRaw = -1, lastSelectorPublished = -1;
     private volatile long speedPolls, speedSuccess;
     private volatile String speedStatus = "차속 수신 대기", carStatus = "페달 수신 대기";
     /** Function codes seen in the stream, so an owner's report can finish the GEN3 mapping. */
@@ -249,7 +249,9 @@ final class Ioniq6EvInput extends VehicleInputSource {
             gearbox.reset();
             return;
         }
-        int selector = lastSelectorRaw;
+        // The published code, not the raw one: B is driven as D, and the model's
+        // forward test only knows LiveModel's selector codes.
+        int selector = lastSelectorPublished;
         boolean reverse = selector == SEL_REVERSE;
         boolean driving = reverse || EvGearboxModel.forward(selector);
         if (!driving) {
@@ -275,12 +277,15 @@ final class Ioniq6EvInput extends VehicleInputSource {
         int published = raw == SEL_B ? SEL_DRIVE : raw;
         switch (published) {
             case SEL_PARK: case SEL_DRIVE: case SEL_NEUTRAL: case SEL_REVERSE:
-                motion.selector(published, at);
                 break;
             default:
-                motion.selector(-1, at);
+                // ECO (2), no-display (9) and anything unexpected: no engagement, no sound.
+                // If selector_raw shows one of these while actually driving, map it here.
+                published = -1;
                 break;
         }
+        lastSelectorPublished = published;
+        motion.selector(published, at);
     }
 
     private void readBrake(IBinder binder, long at) throws Exception {
@@ -435,6 +440,8 @@ final class Ioniq6EvInput extends VehicleInputSource {
             data.put("pedal_source", "ITM_HSCANService.getAccelPdlVal");
             data.put("selector_source", "ITM_HSCANService.getGearPosition");
             data.put("selector_raw", lastSelectorRaw);
+            data.put("selector_published", lastSelectorPublished);
+            data.put("selector_b_driven_as_d", lastSelectorRaw == SEL_B);
             data.put("brake_source", "ITM_HSCANService.getCylPrsrVal");
             data.put("brake_physical_calibration_verified", false);
             data.put("brake_reference_only", true);

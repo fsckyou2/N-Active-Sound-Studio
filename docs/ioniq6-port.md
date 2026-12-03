@@ -102,29 +102,76 @@ They are a starting point, not a measurement. Drive it and change the numbers.
 
 ## 3. Build it
 
-As upstream, plus the Android SDK and NDK versions its README names. This fork adds no
-build dependency, and `build.py` needed no change.
+This fork adds no build dependency, and `build.py` needed no change. What follows is the
+toolchain this port was actually built with, on WSL2 (Fedora 44) with the repository on the
+Windows filesystem under `/mnt/c`.
+
+### Toolchain
 
 ```sh
-python3 tests/check_runtime.py          # needs ANDROID_HOME with platform android-19
-python3 -m unittest discover -s demo
-python3 build.py --language en
+export ANDROID_HOME="$HOME/Android/Sdk"
+sdkmanager --sdk_root="$ANDROID_HOME" --install     'platforms;android-19' 'build-tools;36.0.0' 'ndk;25.2.9519653'
 ```
 
-The EV model checks run without the SDK, which is useful while tuning the gearbox:
+`platforms;android-19` and `ndk;25.2.9519653` are the versions upstream's README names.
+**Build-tools 36.0.0 is this fork's requirement, not upstream's 34.0.0**, for a toolchain
+reason worth writing down:
+
+> A current JDK's `javac` (27 here, with `-source 8 -target 8`) emits anonymous inner
+> classes that D8 from build-tools 34.0.0 (R8 8.2.2-dev) cannot read. It dies with
+> `NullPointerException: Cannot invoke "String.length()" because "<parameter1>" is null`
+> on the first `Foo$1.class` it reaches. It is not the app's code — six lines with an
+> anonymous `Comparator` reproduce it. D8 from build-tools 36.0.0 reads the same class
+> files and still accepts `--min-api 19`, so that is the fix. Build-tools 34.0.0 is still
+> fine if you compile with a JDK of its era (17).
+
+Any JDK that accepts `-source 8 -target 8` works; `javac 27` warns that 8 is obsolete and
+compiles anyway.
+
+### Checks and build
+
+```sh
+python3 tests/check_runtime.py          # compiles all of app/src against android-19
+python3 -m unittest discover -s demo
+python3 build.py --build-tools "$ANDROID_HOME/build-tools/36.0.0"     --output build/N-Active-Sound-Studio-Ioniq6-unsigned.apk
+```
+
+`check_runtime.py` is the one that matters before touching the car: it type-checks the
+whole source tree against the real `android.jar`, then runs the option-order, saved-
+selection, REV, vehicle-profile and EV-model suites. `build.py` has no `--language`
+option; the UI is Korean, as upstream wrote it.
+
+The EV model checks also run with no SDK at all, which is what you want while tuning the
+gearbox:
 
 ```sh
 javac -d build/hostcheck app/src/com/grandeur5w/activesound/EvGearboxModel.java tests/EvGearboxChecks.java
 java -cp build/hostcheck com.grandeur5w.activesound.EvGearboxChecks
 ```
 
+### What a good build looks like
+
+`aapt2 dump badging` on the result should say:
+
+```
+package: name='com.grandeur5w.activesound' versionCode='62' versionName='0.11.0-ioniq6'
+minSdkVersion:'19'  targetSdkVersion:'19'
+native-code: 'armeabi-v7a'
+```
+
+`versionName` carries `-ioniq6` so you can tell a fork build from an upstream one with
+`dumpsys package com.grandeur5w.activesound` on the unit. `versionCode` stays at upstream's
+62; raise it if you ever install over an earlier fork build.
+
+### Signing
+
 `build.py` writes an **unsigned** APK. Sign it with your own key — upstream's release
 certificate is theirs, and their ADB installer (`installer/install_grandeur.py`) checks for
 it, so that installer is not the path for this fork.
 
 ```sh
-zipalign -p -f 4 build/Studio-unsigned.apk build/Studio-aligned.apk
-apksigner sign --ks my-release.jks --out build/N-Active-Sound-Studio-Ioniq6.apk build/Studio-aligned.apk
+zipalign -p -f 4 build/N-Active-Sound-Studio-Ioniq6-unsigned.apk build/aligned.apk
+apksigner sign --ks my-release.jks --out build/N-Active-Sound-Studio-Ioniq6.apk build/aligned.apk
 ```
 
 ---
@@ -205,7 +252,14 @@ Nothing below could be settled from the firmware alone.
    `brake_physical_calibration_verified` false. It is a cylinder pressure, not the parking
    brake switch, but the scale is unverified. Nothing in the sound depends on it yet.
 6. **The gearbox feel.** The ratios and thresholds are a first guess.
-7. **The GEN3 function codes.** `Ioniq6EvInput` counts every function code it sees on
+7. **The selector codes other than P/D/N/R.** `getGearPosition` reports
+   `P0 B1 ECO2 D5 N6 R7` on this build. The adapter drives **B as D**, so one-pedal mode
+   makes sound; **ECO (2) and anything unexpected are treated as not engaged**, so the
+   sound stops. If the diagnostics show `selector_raw: 2` while the car is actually
+   driving, map 2 to `SEL_DRIVE` in `readSelector` the same way B is mapped. The
+   diagnostics publish `selector_raw`, `selector_published` and `selector_b_driven_as_d`
+   precisely so this can be read off the unit instead of guessed.
+8. **The GEN3 function codes.** `Ioniq6EvInput` counts every function code it sees on
    `hscan_mux` and publishes the histogram as `hscan_functions` in the diagnostics and the
    runtime log. That survey, matched against the vehicle's own decoder ring, is what would
    let a later version decode pedal and gear from the frames directly and drop two of the
