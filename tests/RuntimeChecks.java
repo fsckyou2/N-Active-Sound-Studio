@@ -102,6 +102,7 @@ public final class RuntimeChecks {
         savedSelection();
         revPedals();
         VehicleProfileChecks.run();
-        System.out.println("Passed option order, saved selection, REV and vehicle profile checks.");
+        EvGearboxChecks.run();
+        System.out.println("Passed option order, saved selection, REV, vehicle profile and EV model checks.");
     }
 }

@@ -1,3 +1,14 @@
+# N Active Sound Studio - Ioniq 6 fork
+
+This fork adds the **US Hyundai Ioniq 6 (CE1 EV)** Gen5W head unit, part `96560KL200`,
+firmware `CEEV.USA.S5W_M.V015.012.260507`, alongside the original Grandeur support.
+Start at **[docs/ioniq6-port.md](docs/ioniq6-port.md)**: what was verified from the
+firmware, what the EV sound model does, how to build, package for NEMESIS, and what still
+has to be confirmed in the car. The upstream project is
+[L3V3L-Z3R0/N-Active-Sound-Studio](https://github.com/L3V3L-Z3R0/N-Active-Sound-Studio).
+
+---
+
 # N Active Sound Studio
 
 ## 개발 중단 안내 · Development discontinued

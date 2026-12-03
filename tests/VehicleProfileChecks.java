@@ -25,6 +25,51 @@ final class VehicleProfileChecks {
         return facts;
     }
 
+    // The US Ioniq 6 (CE1 EV) unit, read from the owner's own firmware and running unit.
+    private static Map<String, String> ioniq6Unit() {
+        Map<String, String> facts = new HashMap<>();
+        facts.put("ro.build.fingerprint", "ecohmc/wp_daudioplus_ecohmcse_us/wp_daudioplus_ecohmcse_us:4.4.2/KVT49L/eng.vmadmin.20260507.105522:user/dev-keys");
+        facts.put("ro.product.name", "wp_daudioplus_ceev_us");
+        facts.put("ro.build.version.incremental", "eng.vmadmin.20260507.105522");
+        facts.put("ro.build.version.release", "4.4.2");
+        facts.put("ro.hardware", "tcc803x");
+        facts.put("ro.build.product", "CEEV.USA.0000.V015.012.260507");
+        facts.put("sys.product.partnumber", "96560KL200");
+        return facts;
+    }
+
+    private static void ioniq6Profile() {
+        Map<String, String> facts = ioniq6Unit();
+        VehiclePlatforms.Platform car = VehiclePlatforms.resolve(facts, 19);
+        check(car != null && car.powertrain == VehiclePlatforms.Powertrain.EV, "CE1 EV identity");
+        check(car == VehiclePlatforms.CEEV, "The registry resolves to the registered CE1 profile");
+        check(car.actualForwardGears == 0 && car.modeledForwardGears == 6,
+              "A single-speed EV reports no measured gears and six modeled ones");
+        check("modeled".equals(car.input.rpmSource) && "modeled".equals(car.input.gearSource),
+              "CE1 engine speed and gear are both synthesised");
+        check("hscan-ceev-ev".equals(car.input.id), "CE1 uses its own input adapter");
+        check(car.input != VehiclePlatforms.IGPE.input, "CE1 does not reuse the Grandeur ICE adapter");
+        check(car.audioAdapter == VehicleAudioOutput.OEM_MIX_CEEV && car.audioAdapter.pcmStream == 9,
+              "CE1 audio output policy");
+        check(car.audioAdapter.newRoute(null) instanceof OemMixRoute, "CE1 route factory");
+        check(car.performanceAdapter == VehiclePerformance.KITKAT_CPU_V1
+                        && car.rootVersions.equals(Collections.singleton("1.17.1")),
+              "CE1 scheduling policy and LivePatch version");
+        check(car.framework != VehiclePlatforms.IGPE.framework, "CE1 pins its own framework state");
+
+        for (String key : facts.keySet()) {
+            Map<String, String> other = new HashMap<>(facts);
+            other.remove(key);
+            check(VehiclePlatforms.resolve(other, 19) == null, "Incomplete CE1 identity: " + key);
+            other.put(key, facts.get(key) + "-different");
+            check(VehiclePlatforms.resolve(other, 19) == null, "Wrong CE1 identity: " + key);
+        }
+        check(VehiclePlatforms.resolve(facts, 19) != VehiclePlatforms.resolve(referenceUnit(), 19),
+              "The two registered cars never resolve to one profile");
+        check(VehiclePlatforms.family(facts, 19, "armeabi-v7a"), "The CE1 unit is inside the Gen5W family");
+        check(!VehiclePlatforms.family(facts, 19, "arm64-v8a"), "A different ABI is outside the family");
+    }
+
     private static SignalState.Clock clock(final long now) {
         return new SignalState.Clock() { public long nowNs() { return now; } };
     }
@@ -164,6 +209,7 @@ final class VehicleProfileChecks {
 
     static void run() throws Exception {
         referenceProfile();
+        ioniq6Profile();
         measuredGearBounds(6);
         measuredGearBounds(8);
         for (VehiclePlatforms.Powertrain type : VehiclePlatforms.Powertrain.values()) contributions(type);

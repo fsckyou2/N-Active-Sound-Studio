@@ -1,0 +1,223 @@
+# N Active Sound Studio on the Ioniq 6 (CE1 EV)
+
+A fork of [L3V3L-Z3R0/N-Active-Sound-Studio](https://github.com/L3V3L-Z3R0/N-Active-Sound-Studio)
+for the **US Ioniq 6**, head unit part number `96560KL200`, firmware
+`CEEV.USA.S5W_M.V015.012.260507`, with NEMESIS 1.17.1.
+
+Everything below was derived from the owner's own firmware image
+(`G5W_SYSTEM_ECOHMCSE_USA_0001_00_015_012_260507_105936`, decrypted `system.img`) and a
+read-only dump of the running unit. Nothing was written to the car to produce it.
+
+---
+
+## 1. Why the Grandeur build does not just work
+
+The Ioniq 6 unit is the same Gen5W `wp_daudioplus` platform as the Grandeur IGPE — API 19,
+`armeabi-v7a`, `/system/bin/hscand`, `com.hkmc.media.MicomAudioManager` — on the newer
+`tcc803x` board instead of `tcc897x`. `VehiclePlatforms.family()` already accepts it.
+
+What differs is what the signals *mean*.
+
+| Layer | Grandeur IGPE V039 | Ioniq 6 CEEV V015.012 | Port |
+| --- | --- | --- | --- |
+| `/system/bin/hscand` | sha256 `04ad3867…`, 13 584 B | **byte identical** | reused unchanged |
+| `hscan_mux` framing | 264 B frame, `0xff` SOF, xor8, sender `0x0b`/`3` | same binary, so same framing | reused unchanged |
+| BCM speed getters | `getSpeedUnit` 0x2e, `getSpeed_KMHUnit` 0x2f | **same codes**, same descriptor | reused unchanged |
+| OEM mix route | `MicomAudioManager`, channel 4, type 53, position 6 | same classes, same `StreamTypeParameter` fields, `TYPE_TTS_MIXING` 53, `CHANNEL_TTS` 4, `POSITION_FRONT_REAR` 6 | reused, registered as its own `OEM_MIX_CEEV` |
+| Spec-step gate | needs `STEP_OF_SPEC` ≥ 55 | `ro.product.opt.stepofspec` is **105** | passes |
+| Guidance volume group | reads stream 3, requires group 6 | `StreamType.NAVI` is 3, `VolumeGroup.VOLUMEGROUP_NAVI` is 6 | same pin, now verified for this firmware too |
+| CAN matrix | `ro.daudio.telematics.features` index 3 = **0** | index 3 = **1** → GEN3 CAN | different decoder family |
+| MICOM function codes | 0x20 EMS11 RPM, 0x73 pedal, 0x5e/0x5f gear, 0x30 ESP12 | those codes address **other messages** here (0x20 is BMS2) | not reused; stream read for liveness only |
+| Engine speed | measured, EMS11 | **no engine, no multi-speed gearbox** | modeled |
+| `tm_hscan_service` code 37 | RPM cache getter | **`setCanSignalValue` — a vehicle write** | never called |
+
+That last row is the one that matters most. Porting `GrandeurV039Input.rpmCache()` as-is
+would have transacted code 37 against this unit's HSCAN service twenty times a second, and
+on this build code 37 writes a CAN signal value. `Ioniq6EvInput` has a three-entry
+whitelist and transacts nothing else.
+
+---
+
+## 2. What the fork adds
+
+| File | What it does |
+| --- | --- |
+| [`Ioniq6CeevV015.java`](../app/src/com/grandeur5w/activesound/Ioniq6CeevV015.java) | The installation profile: the seven pinned identity properties, the framework manifest (five common files plus the `automotive-service` pair), EV powertrain, 0 actual and 6 modeled forward gears, `OEM_MIX_CEEV`, NEMESIS 1.17.1 |
+| [`Ioniq6EvInput.java`](../app/src/com/grandeur5w/activesound/Ioniq6EvInput.java) | The input adapter: read-only getters, the liveness read of `hscan_mux`, and a function-code survey for the diagnostics |
+| [`EvGearboxModel.java`](../app/src/com/grandeur5w/activesound/EvGearboxModel.java) | The sound-only engine and six-speed gearbox |
+| [`EvGearboxChecks.java`](../tests/EvGearboxChecks.java) | 3 000-plus host checks on that model, runnable without the Android SDK |
+| [`ioniq6_probe.py`](../tools/ioniq6_probe.py) | A read-only probe that confirms the profile against a connected unit before anything is installed |
+| [`packaging/ioniq6/`](../packaging/ioniq6/) | The NEMESIS 1.17 package, both plain and LivePatch form |
+
+`VehiclePlatforms.APPROVED` now holds both cars, as `CONTRIBUTING.md` asks of a fork.
+`OemFeatureReadPlan` accepts this firmware's `framework2.odex` hash as well, so the
+compatibility report can read the OEM feature flags on this car.
+
+### Where the drive values come from
+
+All four are read-only, and all were taken from this firmware's own
+`ITM_HSCANService$Stub` and `IBCMService$Stub` transaction tables.
+
+| Value | Source | Code | Returns |
+| --- | --- | --- | --- |
+| accelerator | `ITM_HSCANService.getAccelPdlVal` | `0xbd` | float percent — on an EV the service routes this to `getAccelPdlValEV()`, which is `CR_Vcu_AccPedDep_Pc` |
+| selector | `ITM_HSCANService.getGearPosition` | `0x78` | int — `CF_Vcu_GarSelDisp`: P 0, B 1, ECO 2, D 5, N 6, R 7 |
+| brake | `ITM_HSCANService.getCylPrsrVal` | `0xbe` | float cylinder pressure, **reference only, uncalibrated** |
+| road speed | `BCM.getSpeedUnit` + `getSpeed_KMHUnit` | `0x2e`, `0x2f` | km/h regardless of the display unit |
+
+`getGearPosition`'s values line up exactly with `LiveModel.Selector`, so no translation is
+needed; `B` is published as `D` because it is a forward driving mode with stronger regen.
+
+`getCarSpeed` is deliberately unused: it is the one getter on this build that enforces
+`com.hkmc.permission.AUTOMOTIVE_STATE`, and the BCM getter the Grandeur already uses needs
+no permission.
+
+Because the transaction codes are pinned rather than resolved through
+`ITM_HSCANService$Stub.asInterface`, they are only safe while the framework is the one the
+profile pins — and `VehicleReader` verifies those hashes *before* it creates the input
+source. If a firmware update lands, both the hashes and the codes have to be re-derived.
+
+### How engine speed is invented
+
+The car has one reduction gear and no engine, so `rpmSource` and `gearSource` are both
+`modeled`, `actualForwardGears` is 0 and `modeledForwardGears` is 6 — the shape
+`CONTRIBUTING.md` prescribes for an EV. The result goes to `LiveModel.modeledGear()`, never
+to `current()`, so nothing in the app can mistake it for a measured gear.
+
+`EvGearboxModel` locks engine speed to road speed through a geometric ratio set (step 1.40,
+spread 5.4, 105.5 RPM/km·h⁻¹ in first down to 19.6 in sixth), and shifts on
+pedal-dependent thresholds: it upshifts at 2 600 RPM with the pedal released and 6 300 RPM
+flat out, and downshifts at 1 250 to 3 100 RPM. Shifts ramp over 320–380 ms on a smoothstep
+and a gear is held at least 900 ms. Standing still, the pedal alone drives idle (700 RPM) up
+to a 2 300 RPM stall. Reverse uses one short ratio and never shifts.
+
+The thresholds are picked so the gearbox cannot hunt: the engine speed after an upshift
+always stays above the downshift threshold, and after a downshift below the upshift one.
+`EvGearboxChecks` asserts that, the 450–8 000 RPM playback range, and that no single 20 ms
+frame moves engine speed more than 450 RPM.
+
+They are a starting point, not a measurement. Drive it and change the numbers.
+
+---
+
+## 3. Build it
+
+As upstream, plus the Android SDK and NDK versions its README names. This fork adds no
+build dependency, and `build.py` needed no change.
+
+```sh
+python3 tests/check_runtime.py          # needs ANDROID_HOME with platform android-19
+python3 -m unittest discover -s demo
+python3 build.py --language en
+```
+
+The EV model checks run without the SDK, which is useful while tuning the gearbox:
+
+```sh
+javac -d build/hostcheck app/src/com/grandeur5w/activesound/EvGearboxModel.java tests/EvGearboxChecks.java
+java -cp build/hostcheck com.grandeur5w.activesound.EvGearboxChecks
+```
+
+`build.py` writes an **unsigned** APK. Sign it with your own key — upstream's release
+certificate is theirs, and their ADB installer (`installer/install_grandeur.py`) checks for
+it, so that installer is not the path for this fork.
+
+```sh
+zipalign -p -f 4 build/Studio-unsigned.apk build/Studio-aligned.apk
+apksigner sign --ks my-release.jks --out build/N-Active-Sound-Studio-Ioniq6.apk build/Studio-aligned.apk
+```
+
+---
+
+## 4. Package it for NEMESIS
+
+```sh
+python3 packaging/ioniq6/build_package.py \
+    --apk build/N-Active-Sound-Studio-Ioniq6.apk \
+    --packs build/packs \
+    --out build/ioniq6.activesound-0.11.0.zip
+```
+
+The descriptor is NEMESIS 1.17's `version=1.2` form, `id=ioniq6.activesound`, with
+`os=CEEV.USA.*.V015.012.260507` so `nemesis compat` gives a straight verdict.
+
+### LivePatch
+
+The app needs nothing under `/system`: it is an ordinary APK and its packs live on
+`/storage`. So the default package carries no `[patch.N]`, `[file.N]` or `[prop.N]` step,
+and `nemesis livepatch status` will list no target for it. That is the LivePatch guarantee
+holding trivially — the stock image stays byte for byte as shipped, and uninstall is a
+`pm uninstall` with nothing to unmount.
+
+`packaging/ioniq6/NEMESIS.data` carries a commented template for each LivePatch section, so
+a later change that does need a stock file or a boot property is added there rather than in
+a hook. **A hook must never write a LivePatch target: LivePatch owns what is mounted on it.**
+
+`packaging/ioniq6/NEMESIS.livepatch.data` is a second descriptor that uses `[file.1]` to
+mount the APK at `/system/app/NActiveSoundStudio.apk` through LivePatch's stock-directory
+overlay instead of installing it with `pm`. Build it with `--livepatch`. It makes the app a
+system app, with clean rollback and no `/system` write — but whether this unit's package
+manager accepts a `/system/app` APK signed with your own key at scan time is **not
+verified**, the first boot after install runs dexopt, and `pm uninstall` is no longer
+involved, so `/data/data/com.grandeur5w.activesound` survives an uninstall. Use the plain
+descriptor first. Never install both: they are the same package name.
+
+Either way, keep safe mode in reach: a USB stick holding `NEMESIS.emergency`, or
+`nemesis livepatch safe on`, brings the next boot up fully stock.
+
+---
+
+## 5. Check the unit before installing
+
+```sh
+python3 tools/ioniq6_probe.py --out build/ioniq6-probe.json
+```
+
+Read-only: `adb shell` with read-only commands, `adb pull`, `adb get-state`. It pushes
+nothing, sets no property, starts no service, reboots nothing, and calls no vehicle setter.
+
+It reports PASS or FAIL for the pinned identity, the framework hashes, the two services, the
+`hscan_mux` socket, the NEMESIS version and the spec step, and prints the GEN3 flag. If
+identity or framework fails, the app will refuse to read the car by design — a firmware
+update is the usual reason, and then both `Ioniq6CeevV015` and the probe's tables have to be
+updated from the new image.
+
+---
+
+## 6. What still has to be confirmed in the car
+
+Nothing below could be settled from the firmware alone.
+
+1. **The OEM mix route opens.** The classes, fields and constants are all present and the
+   spec step passes, but no one has called `createStreamType` on this unit. The app logs
+   `oem_mix_config` and `oem_mix_volume_group` with the group it actually read; if that is
+   not 6, the pin in `OEM_MIX_CEEV` is wrong for this car and the route will refuse to open
+   rather than play somewhere unexpected.
+2. **Which speakers position 6 reaches.** On the Grandeur it is a front/rear candidate. The
+   NEMESIS `engine_sound` reference package, written for this same `260507` build, notes
+   that on this spec `POSITION_FRONT_REAR` is every speaker.
+3. **Volume behaviour.** As on the Grandeur, the level follows the navigation guidance
+   volume, so changing guidance volume changes the sound. Use the app's master volume.
+4. **`getAccelPdlVal` scaling.** It should already be a percent. The NEMESIS reference
+   package documents it as `CR_Vcu_AccPedDep_Pc * 0.3921568627`. Confirm 0 % released and
+   near 100 % flat out before trusting the shift thresholds.
+5. **`getCylPrsrVal` units.** Published as `brakeBar` with
+   `brake_physical_calibration_verified` false. It is a cylinder pressure, not the parking
+   brake switch, but the scale is unverified. Nothing in the sound depends on it yet.
+6. **The gearbox feel.** The ratios and thresholds are a first guess.
+7. **The GEN3 function codes.** `Ioniq6EvInput` counts every function code it sees on
+   `hscan_mux` and publishes the histogram as `hscan_functions` in the diagnostics and the
+   runtime log. That survey, matched against the vehicle's own decoder ring, is what would
+   let a later version decode pedal and gear from the frames directly and drop two of the
+   binder pollers.
+
+The app's **Save vehicle compatibility information** button on the storage screen writes a
+report with all of this in it.
+
+---
+
+## 7. Sending it upstream
+
+Upstream has stopped development — the maintainer's car was written off — and invites forks.
+If you do open a pull request, `pull_request_template.md` asks for the vehicle, the firmware
+and the test results. Do not attach firmware images, a VIN, or trip data.

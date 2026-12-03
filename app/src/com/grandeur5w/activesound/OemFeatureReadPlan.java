@@ -15,8 +15,20 @@ import java.util.Map;
  * The caller may serialize the returned map; this class does not write files.
  */
 public final class OemFeatureReadPlan {
-    private static final String FRAMEWORK2_SHA256 =
-        "2a0d079b9a8c5b4477b0c1bc7c3c25b9f3eabe5d45ab101ee34f24163c799350";
+    /**
+     * One entry per firmware whose framework2.odex was read before trusting its
+     * com.hkmc.Feature. V039 (Grandeur IGPE) first, then CEEV V015.012.260507 (Ioniq 6).
+     */
+    private static final String[] FRAMEWORK2_SHA256 = {
+        "2a0d079b9a8c5b4477b0c1bc7c3c25b9f3eabe5d45ab101ee34f24163c799350",
+        "8c02d6beba727b88a05489586b8183c4ecb4348404a0899cb4cb746a19c2e6b6"
+    };
+
+    private static boolean verifiedFramework2(Object observed) {
+        if (!(observed instanceof String)) return false;
+        for (String known : FRAMEWORK2_SHA256) if (known.equals(observed)) return true;
+        return false;
+    }
     private static final String[] KEYS = {
         "com.hkmc.software.telematics.can_type.1A.1G_1C",
         "com.hkmc.software.telematics.can_type.1B.1G_2C",
@@ -56,7 +68,7 @@ public final class OemFeatureReadPlan {
 
         Map<String, Object> framework = hashFile(new File("/system/framework/framework2.odex"), 2 * 1024 * 1024);
         out.put("framework2", framework);
-        if (!FRAMEWORK2_SHA256.equals(framework.get("sha256"))) {
+        if (!verifiedFramework2(framework.get("sha256"))) {
             out.put("status", "skipped_OEM_reflection_framework2_unverified");
             return out;
         }

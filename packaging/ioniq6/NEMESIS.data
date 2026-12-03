@@ -1,0 +1,52 @@
+# N Active Sound Studio - Ioniq 6 (CE1 EV), US Gen5W unit 96560KL200
+#
+# NEMESIS 1.17 descriptor (version 1.2), the LivePatch generation. This package
+# writes nothing under /system: the app is a normal APK and the sound packs live on
+# /storage, so it needs no [patch.N] or [file.N] step and `nemesis livepatch status`
+# will list no target for it. Uninstall is a plain `pm uninstall`, with no file to
+# unmount and no stock file to restore.
+#
+# If a later change does need a stock file or a property, add it here as a LivePatch
+# section rather than as a hook that copies over a live file - LivePatch owns what is
+# mounted on a target. The shape is:
+#
+#   [patch.1]
+#   target=/system/app/SomeOemApp.odex
+#   engine=dex
+#   pack=files/porter
+#   app=SomeOemApp
+#   stop=com.example.someoemapp
+#
+#   [file.1]
+#   target=/system/etc/permissions/n-active-sound.xml
+#   source=files/n-active-sound-permissions.xml
+#   optional=1
+#
+#   [prop.1]
+#   key=persist.sys.example
+#   value=1
+#
+# A system-app install of this APK through LivePatch instead of `pm` is in
+# NEMESIS.livepatch.data next to this file. Pick one, never both.
+
+[nemesis]
+version=1.2
+id=ioniq6.activesound
+name=N Active Sound Studio (Ioniq 6)
+type=application
+package-version=0.11.0
+short-desc="Engine sound for the Ioniq 6 through the factory speakers"
+detailed-desc="A fork of N Active Sound Studio for the CE1 EV. Road speed, accelerator and selector come from the head unit's read-only getters; engine speed and gear are modeled by a virtual six-speed, because the car has neither."
+# The profile refuses to run on anything but CEEV.USA.*.V015.012.260507, so the
+# compatibility verdict is only a first filter: the app checks the identity itself.
+os=CEEV.USA.*.V015.012.260507
+models=CEEV*,*ceev*
+postinstall=scripts/post.sh
+preuninstall=scripts/preun.sh
+
+[app.0]
+kind=apk
+path=app/N-Active-Sound-Studio-Ioniq6.apk
+package=com.grandeur5w.activesound
+component=com.grandeur5w.activesound/.StudioActivity
+uid=root

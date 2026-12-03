@@ -81,7 +81,9 @@ final class VehiclePlatforms {
     }
 
     static final Platform IGPE = GrandeurIgpeV039.create();
-    static final List<Platform> APPROVED = Collections.singletonList(IGPE);
+    static final Platform CEEV = Ioniq6CeevV015.create();
+    static final List<Platform> APPROVED =
+            Collections.unmodifiableList(Arrays.asList(IGPE, CEEV));
 
     static Platform resolve(Map<String, String> facts, int sdk) {
         return resolve(APPROVED, facts, sdk);

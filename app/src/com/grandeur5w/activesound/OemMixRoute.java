@@ -7,12 +7,25 @@ final class OemMixRoute implements VehicleAudioRoute {
     private static final int FRONT_REAR=6;
     private static final int[] GUIDANCE_IDS={3,13,18,19,25};
     private static final int[] CRITICAL_IDS={2,5,6,7,9,11,12,16,17,20,21,23,24,69,70};
+    /**
+     * MicomAudioManagerConstant.VolumeGroup.VOLUMEGROUP_NAVI. Both Gen5W firmwares
+     * carry the same table, so the navigation group is 6 on the Grandeur and the CE1 EV.
+     */
+    static final Integer NAVI_VOLUME_GROUP = Integer.valueOf(6);
+    /** MicomAudioManagerConstant.StreamType.NAVI: the factory guidance stream. */
+    private static final int GUIDANCE_REFERENCE_STREAM = 3;
+    private static final int MIN_SPEC_STEP = 55;
     private final SoundLog log;
+    /** null: adopt the reference stream's group instead of requiring a known one. */
+    private final Integer expectedVolumeGroup;
     private Object manager;
     private Class<?> api;
     private int stream=-1;
     private boolean attempted;
-    OemMixRoute(SoundLog log) { this.log=log; }
+    OemMixRoute(SoundLog log) { this(log, NAVI_VOLUME_GROUP); }
+    OemMixRoute(SoundLog log, Integer expectedVolumeGroup) {
+        this.log=log; this.expectedVolumeGroup=expectedVolumeGroup;
+    }
     private void manager() throws Exception {
         if(api==null)api=Class.forName("com.hkmc.media.MicomAudioManager");
         if(manager==null)manager=api.getConstructor().newInstance();
@@ -44,7 +57,7 @@ final class OemMixRoute implements VehicleAudioRoute {
     @Override public int open(AudioManager audio) throws Exception {
         manager();
         int step=Class.forName("com.hkmc.internal.BuildInfo").getField("STEP_OF_SPEC").getInt(null);
-        if(step<55)throw new IllegalStateException("Front/rear route is unavailable for spec step: "+step);
+        if(step<MIN_SPEC_STEP)throw new IllegalStateException("Front/rear route is unavailable for spec step: "+step);
         int current=priorityForOpen(audio);
         if(current!=NONE)return current;
         Class<?>[] one={int.class};
@@ -77,9 +90,13 @@ final class OemMixRoute implements VehicleAudioRoute {
         log.text("oem_mix_reinitialize","own_stream="+stream+"; phase=after; active=false; returned_stale="+wasActive);
         // Confirm a real public int field before mutating our own object.
         field(stp,"mSoundPosition");
-        Object reference=call("getStreamTypeParameter",one,3);
+        Object reference=call("getStreamTypeParameter",one,GUIDANCE_REFERENCE_STREAM);
         int group=reference==null?-1:field(reference,"mVolumeGroup");
-        if(group!=6)throw new IllegalStateException("Unverified volume group: "+group);
+        log.text("oem_mix_volume_group","reference_stream="+GUIDANCE_REFERENCE_STREAM+"; group="+group
+                +"; expected="+(expectedVolumeGroup==null?"any":expectedVolumeGroup.toString()));
+        if(expectedVolumeGroup!=null){
+            if(group!=expectedVolumeGroup.intValue())throw new IllegalStateException("Unverified volume group: "+group);
+        }else if(group<0)throw new IllegalStateException("Guidance volume group unavailable: "+group);
         type.getField("mVolumeGroup").setInt(stp,group);
         type.getField("mNotAdjustVolumeByKnob").setBoolean(stp,true);
         type.getField("mSoundPosition").setInt(stp,FRONT_REAR);

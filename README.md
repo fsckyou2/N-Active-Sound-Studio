@@ -1,3 +1,12 @@
+# N 액티브 사운드 스튜디오 - 아이오닉 6 포크
+
+이 포크는 기존 그랜저 지원에 **미국형 현대 아이오닉 6(CE1 EV)** Gen5W 헤드유닛(품번
+`96560KL200`, 펌웨어 `CEEV.USA.S5W_M.V015.012.260507`)을 추가합니다. 자세한 내용은
+**[docs/ioniq6-port.md](docs/ioniq6-port.md)** 에 있습니다. 원본 저장소는
+[L3V3L-Z3R0/N-Active-Sound-Studio](https://github.com/L3V3L-Z3R0/N-Active-Sound-Studio).
+
+---
+
 # N Active Sound Studio
 
 ## 개발 중단 안내 · Development discontinued
