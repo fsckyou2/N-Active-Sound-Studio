@@ -169,10 +169,34 @@ native-code: 'armeabi-v7a'
 certificate is theirs, and their ADB installer (`installer/install_grandeur.py`) checks for
 it, so that installer is not the path for this fork.
 
+This fork's key lives **outside the repository**, at
+`aidangerzone/nass-ioniq6-signing/` (alias `ioniq6`, RSA 2048, SHA256withRSA, 30 years);
+that directory's `README.txt` has the certificate digests and the exact commands. It is
+deliberately not in the tree, and `.gitignore` covers `*.jks` as a second line of defence.
+
 ```sh
-zipalign -p -f 4 build/N-Active-Sound-Studio-Ioniq6-unsigned.apk build/aligned.apk
-apksigner sign --ks my-release.jks --out build/N-Active-Sound-Studio-Ioniq6.apk build/aligned.apk
+BT="$ANDROID_HOME/build-tools/36.0.0"
+SD=../nass-ioniq6-signing
+$BT/zipalign -p -f 4 build/N-Active-Sound-Studio-Ioniq6-unsigned.apk build/aligned.apk
+$BT/apksigner sign --ks "$SD/ioniq6-release.jks" --ks-key-alias ioniq6     --ks-pass "file:$SD/.storepass" --key-pass "file:$SD/.keypass"     --min-sdk-version 19     --v1-signing-enabled true --v2-signing-enabled true     --v3-signing-enabled false --v4-signing-enabled false     --out build/N-Active-Sound-Studio-Ioniq6.apk build/aligned.apk
 ```
+
+Two things bite here:
+
+- **`--ks-pass` and `--key-pass` cannot share one `file:`.** apksigner consumes one line
+  per field, so pointing both at the same single-line file fails with
+  `end of file reached in …`. Two files, or two lines.
+- **v1 (JAR) signing is the only scheme API 19 understands.** A v2/v3-only APK installs on
+  nothing here. Check it, every time, before going near the car:
+
+```sh
+$BT/apksigner verify --verbose --min-sdk-version 19 build/N-Active-Sound-Studio-Ioniq6.apk
+# Verified using v1 scheme (JAR signing): true
+```
+
+Android will not update an installed app with one signed by a different certificate, so
+once this is on the unit, that keystore is the only way to ship an update — back it up.
+Losing it means uninstalling first, which drops the saved selection and installed packs.
 
 ---
 
