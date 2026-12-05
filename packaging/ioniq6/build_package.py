@@ -2,17 +2,18 @@
 """Assemble the NEMESIS package zip for the Ioniq 6 (CE1 EV) fork.
 
 The package is the NEMESIS 1.17 (LivePatch generation, descriptor 1.2) form: a zip whose
-root holds NEMESIS.data, with the tree below it copied as-is. This script does not sign
-or build the APK; point it at one you already signed with your own key.
+root holds NEMESIS.data, with the tree below it copied as-is. The APK is mounted into
+/system/app as a LivePatch target; nothing is written to /system and nothing is installed
+with pm. This script does not sign or build the APK; point it at one you already signed
+with your own key.
 
     python3 packaging/ioniq6/build_package.py \\
         --apk build/N-Active-Sound-Studio-Ioniq6.apk \\
         --packs build/packs \\
         --out build/ioniq6.activesound-0.11.0.zip
 
-Pass --livepatch to use NEMESIS.livepatch.data, which mounts the APK into /system/app
-through LivePatch instead of installing it with pm. Read the notes at the top of that
-file first: the pm path is the documented one.
+Read the notes at the top of NEMESIS.data before the first install: the system-app
+placement is not yet verified on the car, and safe mode is the way back.
 """
 import argparse
 import hashlib
@@ -77,11 +78,9 @@ def main() -> int:
     parser.add_argument("--apk", type=Path, required=True, help="Signed APK to package")
     parser.add_argument("--packs", type=Path, help="Directory holding the two studio packs")
     parser.add_argument("--out", type=Path, required=True, help="Package zip to write")
-    parser.add_argument("--livepatch", action="store_true",
-                        help="Use NEMESIS.livepatch.data (system-app placement)")
     args = parser.parse_args()
 
-    descriptor = HERE / ("NEMESIS.livepatch.data" if args.livepatch else "NEMESIS.data")
+    descriptor = HERE / "NEMESIS.data"
     if not descriptor.is_file():
         raise Stop(f"Missing descriptor {descriptor}")
     check_apk(args.apk)

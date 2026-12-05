@@ -1,14 +1,44 @@
 # N Active Sound Studio - Ioniq 6 (CE1 EV), US Gen5W unit 96560KL200
 #
-# NEMESIS 1.17 descriptor (version 1.2), the LivePatch generation. This package
-# writes nothing under /system: the app is a normal APK and the sound packs live on
-# /storage, so it needs no [patch.N] or [file.N] step and `nemesis livepatch status`
-# will list no target for it. Uninstall is a plain `pm uninstall`, with no file to
-# unmount and no stock file to restore.
+# NEMESIS 1.17 descriptor (version 1.2), the LivePatch generation. The APK is mounted
+# into /system/app as a LivePatch target: it is shown through a stock-directory overlay,
+# /system itself is never written, and uninstall unmounts it at the next reboot with no
+# backup or restore step. `nemesis livepatch status` lists the target. The sound packs
+# are not part of the overlay - they are ordinary files on /storage, placed by the
+# postinstall hook.
 #
-# If a later change does need a stock file or a property, add it here as a LivePatch
-# section rather than as a hook that copies over a live file - LivePatch owns what is
-# mounted on a target. The shape is:
+# What the system-app placement buys:
+#
+#   + Nothing writes /system, so there is no stock file to restore and no state to get
+#     out of step with the image.
+#   + It survives a data wipe.
+#   + As a /system/app package the app is a system app, so OEM permissions declared
+#     signatureOrSystem are granted to it. The port does not need any today (road speed
+#     comes from the BCM, whose getter enforces nothing), but a future change could use
+#     ITM_HSCANService.getCarSpeed, which enforces com.hkmc.permission.AUTOMOTIVE_STATE.
+#
+# What it costs, and what is not yet known:
+#
+#   - NOT VERIFIED ON THE CAR. Whether this unit's package manager accepts a
+#     /system/app APK signed with a non-OEM key at scan time is unknown. If it refuses,
+#     the fallback is a `pm install` package - an [app.0] section instead of [file.1] -
+#     because NEMESIS clears sys.boot_completed for that one call so the OEM signer
+#     allowlist does not reject it. That descriptor is in this repository's history if
+#     it is ever needed; it is not shipped, because two packages for one app invite
+#     installing both.
+#   - First boot after install runs dexopt on the APK, so that boot is slower.
+#   - `pm uninstall` is not involved, so /data/data/com.grandeur5w.activesound survives
+#     an uninstall. Remove it by hand if you want the profiles and presets gone.
+#   - Never install this over a `pm`-installed copy of the same package. Uninstall that
+#     one first; two copies of one package name will not resolve.
+#
+# Keep safe mode in reach while testing: a USB stick holding NEMESIS.emergency, or
+# `nemesis livepatch safe on`, brings the next boot up fully stock.
+#
+# If a later change needs a stock file or a property, add it here as a LivePatch section
+# rather than as a hook that copies over a live file - LivePatch owns what is mounted on
+# a target, and a hook that writes one will be overwritten or will break the integrity
+# check. The shapes are:
 #
 #   [patch.1]
 #   target=/system/app/SomeOemApp.odex
@@ -17,17 +47,9 @@
 #   app=SomeOemApp
 #   stop=com.example.someoemapp
 #
-#   [file.1]
-#   target=/system/etc/permissions/n-active-sound.xml
-#   source=files/n-active-sound-permissions.xml
-#   optional=1
-#
 #   [prop.1]
 #   key=persist.sys.example
 #   value=1
-#
-# A system-app install of this APK through LivePatch instead of `pm` is in
-# NEMESIS.livepatch.data next to this file. Pick one, never both.
 
 [nemesis]
 version=1.2
@@ -36,7 +58,7 @@ name=N Active Sound Studio (Ioniq 6)
 type=application
 package-version=0.11.0
 short-desc="Engine sound for the Ioniq 6 through the factory speakers"
-detailed-desc="A fork of N Active Sound Studio for the CE1 EV. Road speed, accelerator and selector come from the head unit's read-only getters; engine speed and gear are modeled by a virtual six-speed, because the car has neither."
+detailed-desc="A fork of N Active Sound Studio for the CE1 EV, mounted into /system/app through LivePatch so the stock image is untouched and uninstall unmounts it. Road speed, accelerator and selector come from the head unit's read-only getters; engine speed and gear are modeled by a virtual six-speed, because the car has neither."
 # The profile refuses to run on anything but CEEV.USA.*.V015.012.260507, so the
 # compatibility verdict is only a first filter: the app checks the identity itself.
 os=CEEV.USA.*.V015.012.260507
@@ -44,9 +66,8 @@ models=CEEV*,*ceev*
 postinstall=scripts/post.sh
 preuninstall=scripts/preun.sh
 
-[app.0]
-kind=apk
-path=app/N-Active-Sound-Studio-Ioniq6.apk
-package=com.grandeur5w.activesound
-component=com.grandeur5w.activesound/.StudioActivity
-uid=root
+# A new file the firmware does not have: shown through a stock-directory overlay, so
+# /system/app itself is not modified.
+[file.1]
+target=/system/app/NActiveSoundStudio.apk
+source=app/N-Active-Sound-Studio-Ioniq6.apk

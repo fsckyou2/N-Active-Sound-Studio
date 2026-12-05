@@ -47,7 +47,7 @@ whitelist and transacts nothing else.
 | [`EvGearboxModel.java`](../app/src/com/grandeur5w/activesound/EvGearboxModel.java) | The sound-only engine and six-speed gearbox |
 | [`EvGearboxChecks.java`](../tests/EvGearboxChecks.java) | 3 000-plus host checks on that model, runnable without the Android SDK |
 | [`ioniq6_probe.py`](../tools/ioniq6_probe.py) | A read-only probe that confirms the profile against a connected unit before anything is installed |
-| [`packaging/ioniq6/`](../packaging/ioniq6/) | The NEMESIS 1.17 package, both plain and LivePatch form |
+| [`packaging/ioniq6/`](../packaging/ioniq6/) | The NEMESIS 1.17 LivePatch package |
 
 `VehiclePlatforms.APPROVED` now holds both cars, as `CONTRIBUTING.md` asks of a fork.
 `OemFeatureReadPlan` accepts this firmware's `framework2.odex` hash as well, so the
@@ -203,37 +203,53 @@ Losing it means uninstalling first, which drops the saved selection and installe
 ## 4. Package it for NEMESIS
 
 ```sh
-python3 packaging/ioniq6/build_package.py \
-    --apk build/N-Active-Sound-Studio-Ioniq6.apk \
-    --packs build/packs \
-    --out build/ioniq6.activesound-0.11.0.zip
+python3 packaging/ioniq6/build_package.py     --apk build/N-Active-Sound-Studio-Ioniq6.apk     --packs build/packs     --out build/ioniq6.activesound-0.11.0.zip
 ```
 
 The descriptor is NEMESIS 1.17's `version=1.2` form, `id=ioniq6.activesound`, with
-`os=CEEV.USA.*.V015.012.260507` so `nemesis compat` gives a straight verdict.
+`os=CEEV.USA.*.V015.012.260507` so `nemesis compat` gives a straight verdict. Run that
+verdict before anything else:
+
+```sh
+nemesis compat build/ioniq6.activesound-0.11.0.zip
+```
 
 ### LivePatch
 
-The app needs nothing under `/system`: it is an ordinary APK and its packs live on
-`/storage`. So the default package carries no `[patch.N]`, `[file.N]` or `[prop.N]` step,
-and `nemesis livepatch status` will list no target for it. That is the LivePatch guarantee
-holding trivially — the stock image stays byte for byte as shipped, and uninstall is a
-`pm uninstall` with nothing to unmount.
+There is **one** package and it is the LivePatch form. `[file.1]` mounts the APK at
+`/system/app/NActiveSoundStudio.apk` through LivePatch's stock-directory overlay:
 
-`packaging/ioniq6/NEMESIS.data` carries a commented template for each LivePatch section, so
-a later change that does need a stock file or a boot property is added there rather than in
-a hook. **A hook must never write a LivePatch target: LivePatch owns what is mounted on it.**
+```
+[file.1]
+target=/system/app/NActiveSoundStudio.apk
+source=app/N-Active-Sound-Studio-Ioniq6.apk
+```
 
-`packaging/ioniq6/NEMESIS.livepatch.data` is a second descriptor that uses `[file.1]` to
-mount the APK at `/system/app/NActiveSoundStudio.apk` through LivePatch's stock-directory
-overlay instead of installing it with `pm`. Build it with `--livepatch`. It makes the app a
-system app, with clean rollback and no `/system` write — but whether this unit's package
-manager accepts a `/system/app` APK signed with your own key at scan time is **not
-verified**, the first boot after install runs dexopt, and `pm uninstall` is no longer
-involved, so `/data/data/com.grandeur5w.activesound` survives an uninstall. Use the plain
-descriptor first. Never install both: they are the same package name.
+So `/system` is never written, `nemesis livepatch status` lists the target, and uninstall
+unmounts it at the next reboot with no backup to restore. The app becomes a system app,
+which costs nothing today and matters if a later version ever wants
+`ITM_HSCANService.getCarSpeed` — that getter enforces
+`com.hkmc.permission.AUTOMOTIVE_STATE`, which only a system app is granted. The sound packs
+are not in the overlay; they are ordinary files the postinstall hook places on `/storage`.
 
-Either way, keep safe mode in reach: a USB stick holding `NEMESIS.emergency`, or
+What is not settled, stated plainly:
+
+- **Whether this unit's package manager accepts a `/system/app` APK signed with a non-OEM
+  key at scan time is not verified.** If it refuses, the app simply will not appear, and
+  the fallback is an `[app.0]` `pm install` descriptor instead of `[file.1]` — NEMESIS
+  clears `sys.boot_completed` for that one call so the OEM signer allowlist does not reject
+  it. That descriptor is in this repository's history; it is deliberately not shipped,
+  because two packages for one app name invite installing both, which will not resolve.
+- The first boot after install runs dexopt on the APK, so that boot is slower.
+- `pm uninstall` is not involved, so `/data/data/com.grandeur5w.activesound` outlives an
+  uninstall. Delete it by hand to clear profiles and presets.
+
+`packaging/ioniq6/NEMESIS.data` carries a commented template for `[patch.N]` and `[prop.N]`,
+so a later change that needs a stock file or a boot property is added there rather than in a
+hook. **A hook must never write a LivePatch target: LivePatch owns what is mounted on it.**
+The two hooks this package does have only copy packs to `/storage` and remove them.
+
+Keep safe mode in reach: a USB stick holding `NEMESIS.emergency`, or
 `nemesis livepatch safe on`, brings the next boot up fully stock.
 
 ---
